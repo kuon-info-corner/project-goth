@@ -274,16 +274,12 @@ function localDb() {
   };
 }
 function init() {
+  const h = location.hash.slice(1);
+  if (SEGS.some((x) => x.id === h)) S.seg = h;
   const s = loadSession();
   const acc = ACCOUNTS.find((x) => x.id === s);
   if (acc) S.me = { id: acc.id, name: acc.name };
-  const cfg = typeof FIREBASE_CONFIG !== "undefined" ? FIREBASE_CONFIG : null;
-  if (cfg && typeof firebase !== "undefined") {
-    firebase.initializeApp(cfg);
-    S.db = firebase.firestore();
-  } else {
-    S.db = localDb();
-  }
+  S.db = localDb();
   const sub = (name, key) =>
     S.db.collection(name).onSnapshot(
       (snap) => {
@@ -304,6 +300,56 @@ function init() {
   }, 10000);
 }
 
+let shownSeg = null;
+function go(id) {
+  if (!SEGS.some((x) => x.id === id)) return;
+  S.seg = id;
+  try {
+    history.replaceState(null, "", "#" + id);
+  } catch (e) {}
+  render();
+}
+window.addEventListener("hashchange", () => {
+  const id = location.hash.slice(1);
+  if (id !== S.seg) go(id);
+});
+function step(d) {
+  const i = SEGS.findIndex((x) => x.id === S.seg);
+  const n = SEGS[i + d];
+  if (n) {
+    go(n.id);
+    window.scrollTo({ top: 0 });
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (!S.me || e.altKey || e.ctrlKey || e.metaKey) return;
+  const t = e.target.tagName;
+  if (t === "INPUT" || t === "SELECT" || t === "TEXTAREA") return;
+  if (e.key === "ArrowRight") step(1);
+  if (e.key === "ArrowLeft") step(-1);
+});
+let sx = 0,
+  sy = 0,
+  swipe = false;
+document.addEventListener(
+  "touchstart",
+  (e) => {
+    swipe = !!S.me && !e.target.closest("input,select,textarea,.segs");
+    sx = e.touches[0].clientX;
+    sy = e.touches[0].clientY;
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "touchend",
+  (e) => {
+    if (!swipe) return;
+    const dx = e.changedTouches[0].clientX - sx,
+      dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) >= 80 && Math.abs(dy) < 50) step(dx < 0 ? 1 : -1);
+  },
+  { passive: true },
+);
 function render() {
   const a = document.activeElement;
   if (
@@ -347,8 +393,11 @@ function render() {
     ["judge", "Score"],
     ["results", "Results"],
   ];
-  if (S.isAdmin) tabs.push(["admin", "Manage"]);
-  let h =
+  if (S.isAdmin) tabs.push(["status", "Status"], ["admin", "Manage"]);
+  if (S.view === "status" && !S.isAdmin) S.view = "judge";
+  const seg = SEGS.find((x) => x.id === S.seg);
+  const idx = SEGS.indexOf(seg);
+  const tabsHtml =
     '<div class="tabs">' +
     tabs
       .map(
@@ -357,14 +406,30 @@ function render() {
       )
       .join("") +
     "</div>";
-  h +=
-    '<div class="segs">' +
+  if (S.view === "status") {
+    app.innerHTML =
+      tabsHtml +
+      (S.err ? `<p class="err">${esc(S.err)}</p>` : "") +
+      statusHtml();
+    app.querySelectorAll("[data-v]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          S.view = b.dataset.v;
+          render();
+        }),
+    );
+    return;
+  }
+  const oldNav = app.querySelector(".segs");
+  const keep = oldNav ? oldNav.scrollLeft : 0;
+  let h =
+    '<div class="segs" role="tablist">' +
     SEGS.map(
-      (s) =>
-        `<button class="${S.seg === s.id ? "on" : ""}" data-s="${s.id}">${esc(s.name)}</button>`,
+      (x) =>
+        `<button role="tab" aria-selected="${S.seg === x.id}" class="${S.seg === x.id ? "on" : ""}" data-s="${x.id}">${esc(x.name)}</button>`,
     ).join("") +
     "</div>";
-  const seg = SEGS.find((s) => s.id === S.seg);
+  h += tabsHtml;
   h += `<div class="card"><strong>${esc(seg.owner)} · ${esc(seg.name)}</strong><div>${esc(seg.theme)}</div></div>`;
   if (S.err) h += `<p class="err">${esc(S.err)}</p>`;
   h +=
@@ -373,7 +438,18 @@ function render() {
       : S.view === "results"
         ? resultsHtml(seg)
         : adminHtml(seg);
+  const prev = SEGS[idx - 1],
+    next = SEGS[idx + 1];
+  h += `<div class="pager">${prev ? `<button data-s="${prev.id}">← ${esc(prev.name)}</button>` : "<span></span>"}${next ? `<button data-s="${next.id}">${esc(next.name)} →</button>` : "<span></span>"}</div>`;
   app.innerHTML = h;
+  const nav = app.querySelector(".segs");
+  nav.scrollLeft = keep;
+  if (shownSeg !== S.seg) {
+    shownSeg = S.seg;
+    const on = nav.querySelector(".on");
+    if (on)
+      nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+  }
   app.querySelectorAll("[data-v]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -384,12 +460,13 @@ function render() {
   app.querySelectorAll("[data-s]").forEach(
     (b) =>
       (b.onclick = () => {
-        S.seg = b.dataset.s;
-        render();
+        go(b.dataset.s);
+        window.scrollTo({ top: 0 });
       }),
   );
   if (S.view === "judge") bindJudge(seg);
   if (S.view === "admin") bindAdmin(seg);
+  if (S.view === "results" && $("#si")) $("#si").onclick = () => saveImage(seg);
 }
 
 function loginHtml() {
@@ -421,14 +498,10 @@ function bindLogin() {
   };
 }
 
-const colorFor = (n) =>
-  "hsl(" +
-  ([...n].reduce((a, c) => a + c.charCodeAt(0), 0) % 360) +
-  " 55% 55%)";
 function avatar(c) {
   return c.photo
     ? `<img class="av" src="${esc(c.photo)}" alt="">`
-    : `<div class="av" style="background:${colorFor(c.name)};color:#fff">${esc(c.name.slice(0, 1).toUpperCase())}</div>`;
+    : `<div class="av">${esc(c.name.slice(0, 1).toUpperCase())}</div>`;
 }
 const myScore = (cid) => S.scores.find((x) => x.id === S.me.id + "__" + cid);
 function judgeHtml(seg) {
@@ -499,7 +572,8 @@ function resultsHtml(seg) {
   const r = computeRanks(seg);
   if (!r.length) return '<div class="card mute">No contestants yet.</div>';
   const done = r.every((x) => x.n >= totalJudges);
-  let h = "";
+  let h =
+    '<div class="row" style="margin-bottom:14px"><button class="pri" id="si">Save as image</button></div>';
   if (r[0].n > 0)
     h += `<div class="card win"><div class="mute">${done ? "Winner" : "Leading"}</div><div class="cont" style="align-items:center">${avatar(r[0].c)}<div><strong style="font-size:1.2rem">${esc(r[0].c.name)}</strong><div>${r[0].avg.toFixed(2)} / 100</div></div></div></div>`;
   h +=
@@ -514,6 +588,185 @@ function resultsHtml(seg) {
   return h;
 }
 
+const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+async function saveImage(seg) {
+  const r = computeRanks(seg);
+  if (!r.length) return;
+  const imgs = await Promise.all(
+    r.map(
+      (x) =>
+        new Promise((res) => {
+          if (!x.c.photo) return res(null);
+          const i = new Image();
+          i.onload = () => res(i);
+          i.onerror = () => res(null);
+          i.src = x.c.photo;
+        }),
+    ),
+  );
+  const W = 1600,
+    P = 60,
+    scale = 2,
+    rowH = 100,
+    headH = 56,
+    topH = 230;
+  const H = topH + headH + r.length * rowH + P;
+  const cv = document.createElement("canvas");
+  cv.width = W * scale;
+  cv.height = H * scale;
+  const g = cv.getContext("2d");
+  g.scale(scale, scale);
+  const font = (w, s) =>
+    w + " " + s + "px system-ui,-apple-system,'Segoe UI',sans-serif";
+  const fit = (t, maxW) => {
+    if (g.measureText(t).width <= maxW) return t;
+    while (t.length > 1 && g.measureText(t + "…").width > maxW)
+      t = t.slice(0, -1);
+    return t + "…";
+  };
+  const line = (x1, y, x2, c, w) => {
+    g.strokeStyle = c;
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(x1, y);
+    g.lineTo(x2, y);
+    g.stroke();
+  };
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, W, H);
+  g.textBaseline = "middle";
+  g.textAlign = "center";
+  const title = "PROJECT GOTH’S SPECIAL! WINTER WINDS CONTEST!";
+  let ts = 44;
+  g.font = font("700", ts);
+  while (g.measureText(title).width > W - 2 * P && ts > 20) {
+    ts -= 2;
+    g.font = font("700", ts);
+  }
+  g.fillStyle = "#111111";
+  g.fillText(title, W / 2, 72);
+  g.font = font("600", 32);
+  g.fillText(seg.name, W / 2, 134);
+  g.font = font("400", 22);
+  g.fillStyle = "#777777";
+  g.fillText(seg.owner + " · " + seg.theme, W / 2, 178);
+  const tx = P,
+    tw = W - 2 * P,
+    rankW = 80,
+    contW = 420,
+    finalW = 180;
+  const nJ = ACCOUNTS.length,
+    judW = (tw - rankW - contW - finalW) / nJ;
+  const hy = topH;
+  g.fillStyle = "#777777";
+  g.font = font("600", 20);
+  g.fillText("#", tx + rankW / 2, hy + headH / 2);
+  g.textAlign = "left";
+  g.fillText("Contestant", tx + rankW + 20, hy + headH / 2);
+  g.textAlign = "center";
+  ACCOUNTS.forEach((a, i) =>
+    g.fillText(
+      a.name,
+      tx + rankW + contW + judW * i + judW / 2,
+      hy + headH / 2,
+    ),
+  );
+  g.fillText("Final", tx + tw - finalW / 2, hy + headH / 2);
+  line(tx, hy + headH, tx + tw, "#111111", 1.5);
+  r.forEach((x, i) => {
+    const y = hy + headH + i * rowH,
+      cy = y + rowH / 2;
+    if (i < r.length - 1) line(tx, y + rowH, tx + tw, "#e6e6e6", 1);
+    g.textAlign = "center";
+    g.fillStyle = "#777777";
+    g.font = font("500", 28);
+    g.fillText(String(i + 1), tx + rankW / 2, cy);
+    const pr = 32,
+      px = tx + rankW + 20 + pr;
+    g.save();
+    g.beginPath();
+    g.arc(px, cy, pr, 0, Math.PI * 2);
+    g.closePath();
+    g.clip();
+    if (imgs[i]) {
+      g.drawImage(imgs[i], px - pr, cy - pr, pr * 2, pr * 2);
+    } else {
+      g.fillStyle = "#eeeeee";
+      g.fillRect(px - pr, cy - pr, pr * 2, pr * 2);
+      g.fillStyle = "#777777";
+      g.font = font("600", 28);
+      g.fillText(x.c.name.slice(0, 1).toUpperCase(), px, cy + 1);
+    }
+    g.restore();
+    g.textAlign = "left";
+    g.fillStyle = "#111111";
+    g.font = font("600", 28);
+    g.fillText(fit(x.c.name, contW - pr * 2 - 50), px + pr + 18, cy);
+    g.textAlign = "center";
+    g.font = font("500", 24);
+    ACCOUNTS.forEach((a, k) => {
+      const sc = S.scores.find(
+        (z) => z.contestant === x.c.id && z.judge === a.id,
+      );
+      const cx = tx + rankW + contW + judW * k + judW / 2;
+      if (sc) {
+        g.fillStyle = "#111111";
+        g.fillText(fmt(sc.v.reduce((p, q) => p + (+q || 0), 0)), cx, cy);
+      } else {
+        g.fillStyle = "#bbbbbb";
+        g.fillText("—", cx, cy);
+      }
+    });
+    g.fillStyle = "#111111";
+    g.font = font("700", 34);
+    g.fillText(x.n ? x.avg.toFixed(2) : "—", tx + tw - finalW / 2, cy);
+  });
+  cv.toBlob((b) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = "winter-winds-" + seg.id + ".png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, "image/png");
+}
+function statusHtml() {
+  const rows = ACCOUNTS.map((a) => {
+    const per = SEGS.map((sg) => {
+      const cs = S.conts.filter((c) => c.segment === sg.id);
+      const done = cs.filter((c) =>
+        S.scores.some((x) => x.judge === a.id && x.contestant === c.id),
+      ).length;
+      return { done, total: cs.length };
+    });
+    const done = per.reduce((p, q) => p + q.done, 0),
+      total = per.reduce((p, q) => p + q.total, 0);
+    const state =
+      total > 0 && done === total
+        ? "Done"
+        : done === 0
+          ? "Not started"
+          : "In progress";
+    return { a, per, done, total, state };
+  });
+  const finished = rows.filter((r) => r.state === "Done").length;
+  const cell = (p) =>
+    !p.total ? "—" : p.done === p.total ? "✓" : p.done + "/" + p.total;
+  let h = `<div class="card"><strong>${finished === rows.length && rows.length ? "All judges are done" : finished + " of " + rows.length + " judges done"}</strong></div>`;
+  h +=
+    '<div class="card tblwrap"><table class="tbl"><thead><tr><th>Judge</th>' +
+    SEGS.map((x) => `<th>${esc(x.name)}</th>`).join("") +
+    "<th>Status</th></tr></thead><tbody>" +
+    rows
+      .map(
+        (r) =>
+          `<tr><td>${esc(r.a.name)}</td>${r.per.map((p) => `<td class="${p.total && p.done === p.total ? "ok" : "mute"}">${cell(p)}</td>`).join("")}<td class="${r.state === "Done" ? "ok" : "mute"}">${r.state}</td></tr>`,
+      )
+      .join("") +
+    "</tbody></table></div>";
+  return h;
+}
 function adminHtml(seg) {
   const cs = S.conts.filter((c) => c.segment === seg.id);
   let h = `<div class="card"><strong>Add contestant</strong><div class="row" style="margin-top:10px"><input id="cn" placeholder="Name" data-safe="1"><input id="cp" type="file" accept="image/*" data-safe="1"><button class="pri" id="ca">Add</button></div><p class="err" id="ce"></p></div>`;
