@@ -279,7 +279,18 @@ function init() {
   const s = loadSession();
   const acc = ACCOUNTS.find((x) => x.id === s);
   if (acc) S.me = { id: acc.id, name: acc.name };
-  S.db = localDb();
+  const cfg = typeof FIREBASE_CONFIG !== "undefined" ? FIREBASE_CONFIG : null;
+  if (cfg && cfg.projectId) {
+    if (typeof firebase === "undefined") {
+      S.db = localDb();
+      S.err = "Could not connect to the database";
+    } else {
+      firebase.initializeApp(cfg);
+      S.db = firebase.firestore();
+    }
+  } else {
+    S.db = localDb();
+  }
   const sub = (name, key) =>
     S.db.collection(name).onSnapshot(
       (snap) => {
@@ -588,11 +599,8 @@ function resultsHtml(seg) {
   return h;
 }
 
-const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-async function saveImage(seg) {
-  const r = computeRanks(seg);
-  if (!r.length) return;
-  const imgs = await Promise.all(
+function loadPhotos(r) {
+  return Promise.all(
     r.map(
       (x) =>
         new Promise((res) => {
@@ -604,6 +612,21 @@ async function saveImage(seg) {
         }),
     ),
   );
+}
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+async function saveImage(seg) {
+  const r = computeRanks(seg);
+  if (!r.length) return;
+  const imgs = await loadPhotos(r);
   const W = 1600,
     P = 60,
     scale = 2,
@@ -721,15 +744,7 @@ async function saveImage(seg) {
     g.font = font("700", 34);
     g.fillText(x.n ? x.avg.toFixed(2) : "—", tx + tw - finalW / 2, cy);
   });
-  cv.toBlob((b) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(b);
-    a.download = "winter-winds-" + seg.id + ".png";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, "image/png");
+  cv.toBlob((b) => download(b, "winter-winds-" + seg.id + ".png"), "image/png");
 }
 function statusHtml() {
   const rows = ACCOUNTS.map((a) => {
