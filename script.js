@@ -279,7 +279,12 @@ function init() {
   const s = loadSession();
   const acc = ACCOUNTS.find((x) => x.id === s);
   if (acc) S.me = { id: acc.id, name: acc.name };
-  const cfg = typeof FIREBASE_CONFIG !== "undefined" ? FIREBASE_CONFIG : null;
+  const cfg =
+    typeof FIREBASE_CONFIG !== "undefined"
+      ? FIREBASE_CONFIG
+      : typeof firebaseConfig !== "undefined"
+        ? firebaseConfig
+        : null;
   if (cfg && cfg.projectId) {
     if (typeof firebase === "undefined") {
       S.db = localDb();
