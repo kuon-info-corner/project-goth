@@ -351,3 +351,193 @@ input:focus {
 .tbl td.mute {
     font-size: .9rem
 }
+
+.jpanel {
+    display: none
+}
+
+.jhead {
+    display: flex;
+    justify-content: space-between;
+    font-size: .78rem;
+    font-weight: 600;
+    color: var(--mute);
+    margin-bottom: 8px
+}
+
+.jrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    font-size: .9rem;
+    color: var(--mute)
+}
+
+.jrow .jn {
+    flex: 1
+}
+
+.jrow .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1.5px solid var(--mute);
+    flex: none
+}
+
+.jrow.done {
+    color: var(--ink)
+}
+
+.jrow.done .dot {
+    background: var(--ink);
+    border-color: var(--ink)
+}
+
+.jrow.done .jst {
+    font-weight: 600
+}
+
+.jrow.me .jn {
+    font-weight: 600;
+    color: var(--ink)
+}
+
+.jrow .jst {
+    font-size: .8rem
+}
+
+.layout {
+    display: block
+}
+
+.statuscol {
+    display: none
+}
+
+#navbox {
+    display: contents
+}
+
+.side {
+    display: contents
+}
+
+@media (min-width:900px) {
+    main {
+        max-width: 1120px
+    }
+
+    .layout {
+        display: grid;
+        grid-template-columns: 210px minmax(0, 1fr);
+        gap: 36px;
+        align-items: start
+    }
+
+    .side {
+        display: block;
+        position: sticky;
+        top: 20px
+    }
+
+    .segs {
+        position: static;
+        flex-direction: column;
+        overflow: visible;
+        border-bottom: 0;
+        margin-bottom: 20px;
+        padding: 0
+    }
+
+    .segs button {
+        flex: none;
+        width: 100%;
+        justify-content: flex-start;
+        text-align: left;
+        border-bottom: 0;
+        border-left: 2px solid transparent;
+        margin-bottom: 0;
+        padding: 10px 14px
+    }
+
+    .segs button:hover {
+        border-bottom-color: transparent;
+        border-left-color: var(--line)
+    }
+
+    .segs button.on {
+        border-bottom-color: transparent;
+        border-left-color: var(--ink)
+    }
+
+    .tabs {
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 0;
+        padding-top: 16px;
+        border-top: 1px solid var(--line)
+    }
+
+    .tabs button {
+        width: 100%;
+        text-align: left
+    }
+
+    .side>.tabs:first-child {
+        border-top: 0;
+        padding-top: 0
+    }
+
+    .side {
+        max-height: calc(100vh - 40px);
+        overflow-y: auto;
+        scrollbar-width: thin
+    }
+
+    .tabs [data-v="status"] {
+        display: none
+    }
+
+    .jpanel {
+        display: block;
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line)
+    }
+}
+
+@media (min-width:1400px) {
+    main {
+        max-width: 1760px;
+        padding: 20px 32px
+    }
+
+    .layout {
+        grid-template-columns: 540px 200px minmax(0, 1fr);
+        gap: 32px
+    }
+
+    .statuscol {
+        display: block;
+        position: sticky;
+        top: 20px;
+        max-height: calc(100vh - 40px);
+        overflow-y: auto
+    }
+
+    .jpanel {
+        display: none
+    }
+
+    .statuscol .tbl th,
+    .statuscol .tbl td {
+        padding: 10px 8px;
+        font-size: .82rem
+    }
+
+    .statuscol .tbl th {
+        white-space: normal
+    }
+}
