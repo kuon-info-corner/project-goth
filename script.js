@@ -301,11 +301,11 @@ function init() {
       (snap) => {
         S[key] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         S.loaded[key] = true;
-        render();
+        queueRender();
       },
       (e) => {
         S.err = "Could not load " + name;
-        render();
+        queueRender();
       },
     );
   sub("contestants", "conts");
@@ -366,53 +366,86 @@ document.addEventListener(
   },
   { passive: true },
 );
-function render() {
-  const a = document.activeElement;
-  if (
-    a &&
-    a.matches &&
-    a.matches(
-      "main input[type=number], main input[type=password], main input[type=text]",
-    ) &&
-    !a.dataset.safe
-  )
-    return;
+const wide = window.matchMedia
+  ? window.matchMedia("(min-width:900px)")
+  : { matches: false };
+if (wide.addEventListener) wide.addEventListener("change", () => render());
+let rq = 0;
+function queueRender() {
+  if (rq) return;
+  rq = requestAnimationFrame(() => {
+    rq = 0;
+    render();
+  });
+}
+const photoCache = new Map();
+function photoSrc(c) {
+  if (!c.photo || c.photo.indexOf("data:") !== 0) return c.photo || "";
+  const hit = photoCache.get(c.id);
+  if (hit && hit.data === c.photo) return hit.url;
+  try {
+    const m = c.photo.match(/^data:([^;]+);base64,(.*)$/);
+    const bin = atob(m[2]);
+    const u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u], { type: m[1] }));
+    if (hit) URL.revokeObjectURL(hit.url);
+    photoCache.set(c.id, { data: c.photo, url });
+    return url;
+  } catch (e) {
+    return c.photo;
+  }
+}
+const SHELL =
+  '<div class="layout"><aside class="statuscol" id="jtable"></aside><aside class="side"><div id="navbox"></div><div class="jpanel" id="jstatus"></div></aside><section class="content" id="content"></section></div>';
+function renderWho() {
+  const key = S.me ? (S.isAdmin ? "A" : "J") + S.me.name : "";
+  if (S.whoKey === key) return;
+  S.whoKey = key;
   const who = $("#who");
   who.innerHTML = "";
-  if (S.me) {
-    const p = document.createElement("span");
-    p.className = "pill";
-    p.textContent = (S.isAdmin ? "Admin" : "Judge") + ": " + S.me.name;
-    who.appendChild(p);
-    const b = document.createElement("button");
-    b.textContent = "Log out";
-    b.onclick = () => {
-      saveSession(null);
-      S.me = null;
-      S.view = "judge";
-      render();
-    };
-    who.appendChild(b);
-  }
+  if (!S.me) return;
+  const p = document.createElement("span");
+  p.className = "pill";
+  p.textContent = (S.isAdmin ? "Admin" : "Judge") + ": " + S.me.name;
+  who.appendChild(p);
+  const b = document.createElement("button");
+  b.textContent = "Log out";
+  b.onclick = () => {
+    saveSession(null);
+    S.me = null;
+    S.view = "judge";
+    render();
+  };
+  who.appendChild(b);
+}
+function render() {
   const app = $("#app");
   if (!S.db) return;
+  renderWho();
   if (!S.loaded.settings) {
     app.innerHTML = "";
+    S.shell = "";
     return;
   }
   if (!S.me) {
-    app.innerHTML = loginHtml();
-    bindLogin();
+    if (S.shell !== "login") {
+      app.innerHTML = loginHtml();
+      S.shell = "login";
+      bindLogin();
+    }
     return;
   }
+  if (S.view === "status" && wide.matches) S.view = "judge";
   const tabs = [
     ["judge", "Score"],
     ["results", "Results"],
+    ["status", "Status"],
   ];
-  if (S.isAdmin) tabs.push(["status", "Status"], ["admin", "Manage"]);
-  if (S.view === "status" && !S.isAdmin) S.view = "judge";
+  if (S.isAdmin) tabs.push(["admin", "Manage"]);
   const seg = SEGS.find((x) => x.id === S.seg);
   const idx = SEGS.indexOf(seg);
+  const statusView = S.view === "status";
   const tabsHtml =
     '<div class="tabs">' +
     tabs
@@ -422,67 +455,119 @@ function render() {
       )
       .join("") +
     "</div>";
-  if (S.view === "status") {
-    app.innerHTML =
-      tabsHtml +
-      (S.err ? `<p class="err">${esc(S.err)}</p>` : "") +
-      statusHtml();
-    app.querySelectorAll("[data-v]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          S.view = b.dataset.v;
-          render();
-        }),
-    );
-    return;
-  }
-  const oldNav = app.querySelector(".segs");
-  const keep = oldNav ? oldNav.scrollLeft : 0;
-  let h =
+  const segsHtml =
     '<div class="segs" role="tablist">' +
     SEGS.map(
       (x) =>
         `<button role="tab" aria-selected="${S.seg === x.id}" class="${S.seg === x.id ? "on" : ""}" data-s="${x.id}">${esc(x.name)}</button>`,
     ).join("") +
     "</div>";
-  h += tabsHtml;
-  h += `<div class="card"><strong>${esc(seg.owner)} · ${esc(seg.name)}</strong><div>${esc(seg.theme)}</div></div>`;
-  if (S.err) h += `<p class="err">${esc(S.err)}</p>`;
-  h +=
-    S.view === "judge"
-      ? judgeHtml(seg)
-      : S.view === "results"
-        ? resultsHtml(seg)
-        : adminHtml(seg);
-  const prev = SEGS[idx - 1],
-    next = SEGS[idx + 1];
-  h += `<div class="pager">${prev ? `<button data-s="${prev.id}">← ${esc(prev.name)}</button>` : "<span></span>"}${next ? `<button data-s="${next.id}">${esc(next.name)} →</button>` : "<span></span>"}</div>`;
-  app.innerHTML = h;
-  const nav = app.querySelector(".segs");
-  nav.scrollLeft = keep;
-  if (shownSeg !== S.seg) {
-    shownSeg = S.seg;
-    const on = nav.querySelector(".on");
-    if (on)
-      nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+  const errHtml = S.err ? `<p class="err">${esc(S.err)}</p>` : "";
+  let content;
+  if (statusView) {
+    content = errHtml + statusHtml();
+  } else {
+    const prev = SEGS[idx - 1],
+      next = SEGS[idx + 1];
+    content =
+      `<div class="card"><strong>${esc(seg.owner)} · ${esc(seg.name)}</strong><div>${esc(seg.theme)}</div></div>` +
+      errHtml;
+    content +=
+      S.view === "judge"
+        ? judgeHtml(seg)
+        : S.view === "results"
+          ? resultsHtml(seg)
+          : adminHtml(seg);
+    content += `<div class="pager">${prev ? `<button data-s="${prev.id}">← ${esc(prev.name)}</button>` : "<span></span>"}${next ? `<button data-s="${next.id}">${esc(next.name)} →</button>` : "<span></span>"}</div>`;
   }
-  app.querySelectorAll("[data-v]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        S.view = b.dataset.v;
-        render();
-      }),
-  );
-  app.querySelectorAll("[data-s]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        go(b.dataset.s);
-        window.scrollTo({ top: 0 });
-      }),
-  );
-  if (S.view === "judge") bindJudge(seg);
-  if (S.view === "admin") bindAdmin(seg);
-  if (S.view === "results" && $("#si")) $("#si").onclick = () => saveImage(seg);
+  if (S.shell !== "app") {
+    app.innerHTML = SHELL;
+    S.shell = "app";
+    S.cache = {};
+  }
+  const keyOf = (i) =>
+    i.id || (i.dataset.c ? i.dataset.c + ":" + i.dataset.i : "");
+  const vals = {};
+  app.querySelectorAll("#content input").forEach((i) => {
+    if (i.type !== "file" && keyOf(i)) vals[keyOf(i)] = i.value;
+  });
+  const ae = document.activeElement;
+  const fk = ae && ae.matches && ae.matches("#content input") ? keyOf(ae) : "";
+  let sel = null;
+  try {
+    if (fk) sel = [ae.selectionStart, ae.selectionEnd];
+  } catch (e) {}
+  const cp = $("#cp");
+  const hold = !!(cp && cp.files && cp.files.length);
+  const put = (id, html) => {
+    if (S.cache[id] === html) return false;
+    $("#" + id).innerHTML = html;
+    S.cache[id] = html;
+    return true;
+  };
+  const oldNav = app.querySelector(".segs");
+  const keep = oldNav ? oldNav.scrollLeft : 0;
+  put("jtable", statusHtml());
+  put("jstatus", panelHtml());
+  if (put("navbox", (statusView ? "" : segsHtml) + tabsHtml)) {
+    const nb = $("#navbox");
+    nb.querySelectorAll("[data-v]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          S.view = b.dataset.v;
+          render();
+        }),
+    );
+    nb.querySelectorAll("[data-s]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          go(b.dataset.s);
+          window.scrollTo({ top: 0 });
+        }),
+    );
+    const nav = nb.querySelector(".segs");
+    if (nav) {
+      nav.scrollLeft = keep;
+      if (shownSeg !== S.seg) {
+        shownSeg = S.seg;
+        const on = nav.querySelector(".on");
+        if (on)
+          nav.scrollLeft =
+            on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+      }
+    }
+  }
+  if (!hold && put("content", content)) {
+    const all = [...app.querySelectorAll("#content input")];
+    all.forEach((i) => {
+      const k = keyOf(i);
+      if (k && i.type !== "file" && k in vals) i.value = vals[k];
+    });
+    if (fk) {
+      const el = all.find((i) => keyOf(i) === fk);
+      if (el) {
+        el.focus();
+        try {
+          if (sel) el.setSelectionRange(sel[0], sel[1]);
+        } catch (e) {}
+      }
+    }
+    $("#content")
+      .querySelectorAll("[data-s]")
+      .forEach(
+        (b) =>
+          (b.onclick = () => {
+            go(b.dataset.s);
+            window.scrollTo({ top: 0 });
+          }),
+      );
+    if (!statusView) {
+      if (S.view === "judge") bindJudge(seg);
+      if (S.view === "admin") bindAdmin(seg);
+      if (S.view === "results" && $("#si"))
+        $("#si").onclick = () => saveImage(seg);
+    }
+  }
 }
 
 function loginHtml() {
@@ -516,7 +601,7 @@ function bindLogin() {
 
 function avatar(c) {
   return c.photo
-    ? `<img class="av" src="${esc(c.photo)}" alt="">`
+    ? `<img class="av" src="${esc(photoSrc(c))}" alt="">`
     : `<div class="av">${esc(c.name.slice(0, 1).toUpperCase())}</div>`;
 }
 const myScore = (cid) => S.scores.find((x) => x.id === S.me.id + "__" + cid);
@@ -531,7 +616,7 @@ function judgeHtml(seg) {
       const tot = (v || []).reduce((a, b) => a + (+b || 0), 0);
       return `<div class="card"><div class="cont">${avatar(c)}<div style="flex:1;min-width:180px"><strong>${esc(c.name)}</strong></div><div class="total" data-t="${c.id}">${m ? tot + " / 100" : "—"}</div></div>
 <div class="crit" style="margin-top:12px">${seg.crit.map((k, i) => `<div><label title="${esc(k[1])}">${esc(k[0])} (0–25)</label><input type="number" min="0" max="25" step="0.5" data-c="${c.id}" data-i="${i}" value="${v[i] !== undefined ? esc(v[i]) : ""}"></div>`).join("")}</div>
-<div class="row" style="margin-top:10px"><button class="pri" data-save="${c.id}">Save score</button><span class="mute" data-msg="${c.id}"></span></div></div>`;
+<div class="row" style="margin-top:10px"><button class="pri" data-save="${c.id}">Save score</button><span class="mute" data-msg="${c.id}">${S.flash === c.id ? "Saved" : ""}</span></div></div>`;
     })
     .join("");
 }
@@ -553,16 +638,20 @@ function bindJudge(seg) {
           await S.db
             .doc("scores/" + S.me.id + "__" + cid)
             .set({ judge: S.me.id, contestant: cid, segment: seg.id, v });
-          msg.textContent = "Saved";
+          S.flash = cid;
+          render();
+          setTimeout(() => {
+            if (S.flash === cid) {
+              S.flash = "";
+              render();
+            }
+          }, 2000);
         } catch (e) {
           msg.textContent =
             "Could not save: " + (e.message || "permission denied");
         }
       }),
   );
-  document.querySelectorAll("input[data-c]").forEach((i) => {
-    i.dataset.safe = "1";
-  });
 }
 
 function computeRanks(seg) {
@@ -751,8 +840,8 @@ async function saveImage(seg) {
   });
   cv.toBlob((b) => download(b, "winter-winds-" + seg.id + ".png"), "image/png");
 }
-function statusHtml() {
-  const rows = ACCOUNTS.map((a) => {
+function judgeRows() {
+  return ACCOUNTS.map((a) => {
     const per = SEGS.map((sg) => {
       const cs = S.conts.filter((c) => c.segment === sg.id);
       const done = cs.filter((c) =>
@@ -770,6 +859,22 @@ function statusHtml() {
           : "In progress";
     return { a, per, done, total, state };
   });
+}
+function panelHtml() {
+  const rows = judgeRows();
+  const finished = rows.filter((r) => r.state === "Done").length;
+  return (
+    `<div class="jhead"><span>Judges</span><span>${finished}/${rows.length}</span></div>` +
+    rows
+      .map(
+        (r) =>
+          `<div class="jrow${r.state === "Done" ? " done" : ""}${S.me && S.me.id === r.a.id ? " me" : ""}"><span class="dot"></span><span class="jn">${esc(r.a.name)}</span><span class="jst">${r.state === "Done" ? "Done" : r.total ? r.done + "/" + r.total : "—"}</span></div>`,
+      )
+      .join("")
+  );
+}
+function statusHtml() {
+  const rows = judgeRows();
   const finished = rows.filter((r) => r.state === "Done").length;
   const cell = (p) =>
     !p.total ? "—" : p.done === p.total ? "✓" : p.done + "/" + p.total;
@@ -789,7 +894,7 @@ function statusHtml() {
 }
 function adminHtml(seg) {
   const cs = S.conts.filter((c) => c.segment === seg.id);
-  let h = `<div class="card"><strong>Add contestant</strong><div class="row" style="margin-top:10px"><input id="cn" placeholder="Name" data-safe="1"><input id="cp" type="file" accept="image/*" data-safe="1"><button class="pri" id="ca">Add</button></div><p class="err" id="ce"></p></div>`;
+  let h = `<div class="card"><strong>Add contestant</strong><div class="row" style="margin-top:10px"><input id="cn" placeholder="Name"><input id="cp" type="file" accept="image/*"><button class="pri" id="ca">Add</button></div><p class="err" id="ce"></p></div>`;
   h +=
     '<div class="card"><strong>Contestants</strong>' +
     (cs.length
@@ -842,6 +947,8 @@ function bindAdmin(seg) {
       await S.db
         .doc("contestants/" + rid())
         .set({ name, segment: seg.id, photo });
+      $("#cn").value = "";
+      $("#cp").value = "";
       document.activeElement.blur();
       render();
     } catch (e) {
